@@ -1,0 +1,152 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Helper Primitives ----
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(val) {
+      return val is string
+        && val.size() == 10
+        && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Verified Manager / Admin check (email verified + bootstrapped runtime email or /admins/{uid})
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'nizupes2@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ---- Entity Validation Blueprints (verbatim constraints from firebase-blueprint.json) ----
+    function isValidFishEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'date', 'shopId', 'shopName', 'entryType',
+          'fishName', 'weightKg', 'driverName', 'createdByUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'date', 'shopId', 'shopName', 'entryType',
+          'fishName', 'weightKg', 'driverName', 'createdByUid', 'createdAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == entryId
+        && isValidDateKey(data.date)
+        && data.shopId is string && data.shopId.size() <= 10
+        && data.shopId in ['shop1', 'shop2', 'shop3', 'shop4', 'shop5', 'shop6']
+        && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 80
+        && data.entryType is string && data.entryType.size() <= 16
+        && data.entryType in ['stock_in', 'closing']
+        && data.fishName is string && data.fishName.size() >= 1 && data.fishName.size() <= 60
+        && (data.weightKg is int || data.weightKg is float)
+        && data.weightKg > 0 && data.weightKg <= 50000
+        && data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 80
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByUid == request.auth.uid
+        && data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidFishSession(data, dateKey) {
+      return data.keys().hasAll(['date', 'status', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['date', 'status', 'openedAt', 'closedAt', 'updatedByUid', 'updatedAt'])
+        && isValidDateKey(data.date) && data.date == dateKey
+        && data.status is string && data.status.size() <= 10
+        && data.status in ['open', 'closed']
+        && (!('openedAt' in data) || data.openedAt == null || data.openedAt is timestamp)
+        && (!('closedAt' in data) || data.closedAt == null || data.closedAt is timestamp)
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByUid == request.auth.uid
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // ---- Admins Collection ----
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // ---- Shared FISHERMAN Operational Data ----
+    match /artifacts/{appId}/public/data/fish_entries/{entryId} {
+      // Single-document get: verified owner or manager
+      allow get: if isValidId(appId) && isValidId(entryId)
+        && isSignedIn()
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+
+      // Secure list query: strictly evaluates resource.data or isAdmin() (no blanket reads)
+      allow list: if isValidId(appId)
+        && isSignedIn()
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+
+      // Verified driver or manager creates immutable stock entry
+      allow create: if isValidId(appId) && isValidId(entryId)
+        && isVerifiedUser()
+        && isValidFishEntry(incoming(), entryId);
+
+      // Entries are append/delete only (no silent edits)
+      allow update: if false;
+
+      // Record creator or manager can delete
+      allow delete: if isValidId(appId) && isValidId(entryId)
+        && isVerifiedUser()
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+    }
+
+    match /artifacts/{appId}/public/data/fish_sessions/{dateKey} {
+      // Single-document status check (non-PII operational flag) for signed-in staff
+      allow get: if isValidId(appId) && isValidDateKey(dateKey) && isSignedIn();
+
+      // List closed/open history: manager or session updater
+      allow list: if isValidId(appId)
+        && isSignedIn()
+        && (existing().updatedByUid == request.auth.uid || isAdmin());
+
+      // Action: Open or initialize day session (Manager only)
+      allow create: if isValidId(appId) && isValidDateKey(dateKey)
+        && isAdmin()
+        && isValidFishSession(incoming(), dateKey)
+        && (incoming().status == 'open'
+          ? (!('openedAt' in incoming()) || incoming().openedAt == request.time)
+          : (!('closedAt' in incoming()) || incoming().closedAt == request.time));
+
+      // Action: Toggle day session open/closed (Manager only, strict affectedKeys)
+      allow update: if isValidId(appId) && isValidDateKey(dateKey)
+        && isAdmin()
+        && isValidFishSession(incoming(), dateKey)
+        && incoming().date == existing().date
+        && (
+          (incoming().status == 'open'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'openedAt', 'closedAt', 'updatedByUid', 'updatedAt']))
+          || (incoming().status == 'closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'closedAt', 'updatedByUid', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+  }
+}

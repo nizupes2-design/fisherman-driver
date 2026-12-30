@@ -1,0 +1,157 @@
+{
+  "entities": {
+    "FishEntry": {
+      "title": "FishEntry",
+      "description": "A single stock-in delivery or closing balance record submitted for one of the 6 FISHERMAN shops.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document identifier matching the Firestore document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Business day key in YYYY-MM-DD format (12:00 AM cycle).",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "shopId": {
+          "type": "string",
+          "description": "Identifier for one of the 6 retail shops.",
+          "enum": ["shop1", "shop2", "shop3", "shop4", "shop5", "shop6"],
+          "maxLength": 10
+        },
+        "shopName": {
+          "type": "string",
+          "description": "Malayalam display label of the shop.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "entryType": {
+          "type": "string",
+          "description": "Whether the entry is a morning delivery or closing stock balance.",
+          "enum": ["stock_in", "closing"],
+          "maxLength": 16
+        },
+        "fishName": {
+          "type": "string",
+          "description": "Fish variety name entered by the driver or chosen from quick chips.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "weightKg": {
+          "type": "number",
+          "description": "Weight of the fish entry in kilograms (must be > 0 and <= 50000)."
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Name of the driver or staff member logging the stock.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who created the record.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was created."
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "shopId",
+        "shopName",
+        "entryType",
+        "fishName",
+        "weightKg",
+        "driverName",
+        "createdByUid",
+        "createdAt"
+      ]
+    },
+    "FishSession": {
+      "title": "FishSession",
+      "description": "Daily open/closed operational session state controlled by the Manager (12:00 AM cycle).",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "description": "Session date key matching document ID in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Current operational status for the day.",
+          "enum": ["open", "closed"],
+          "maxLength": 10
+        },
+        "openedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the day session was opened."
+        },
+        "closedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the day session was closed."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the manager who last updated the session.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last status change."
+        }
+      },
+      "required": ["date", "status", "updatedByUid", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Marker document granting Manager permissions for opening/closing sessions and viewing all shop entries.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the manager.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when manager access was granted."
+        }
+      },
+      "required": ["uid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/artifacts/{appId}/public/data/fish_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/FishEntry" },
+      "description": "Real-time daily stock-in and closing balance entries shared between Driver Entry and Manager Dashboard."
+    },
+    "/artifacts/{appId}/public/data/fish_sessions/{dateKey}": {
+      "schema": { "$ref": "#/entities/FishSession" },
+      "description": "Daily open/closed session control records keyed by YYYY-MM-DD."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Server/admin managed list of manager UIDs."
+    }
+  }
+}

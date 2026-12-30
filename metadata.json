@@ -1,0 +1,6 @@
+{
+  "name": "FISHERMAN - Fish Stock Manager",
+  "description": "Mobile-first Driver & Employee Entry and Manager Dashboard for real-time daily fish stock tracking across 6 shops.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

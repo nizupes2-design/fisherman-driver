@@ -1,6 +1,6 @@
 import type { ShopConfig, ShopId } from '../types';
 
-export const APP_ID = 'fisherman_stock_v1';
+export const APP_ID = 'default-fish-app';
 
 export const ADMIN_EMAIL = 'nizupes2@gmail.com';
 
@@ -13,7 +13,6 @@ export const VALIDATION_LIMITS = {
   DATE_PATTERN: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   SHOP_NAME_MAX: 80,
   FISH_NAME_MAX: 60,
-  DRIVER_NAME_MAX: 80,
   MIN_WEIGHT_KG: 0.1,
   MAX_WEIGHT_KG: 50000,
 } as const;

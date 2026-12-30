@@ -49,11 +49,11 @@ service cloud.firestore {
     function isValidFishEntry(data, entryId) {
       return data.keys().hasAll([
           'id', 'date', 'shopId', 'shopName', 'entryType',
-          'fishName', 'weightKg', 'driverName', 'createdByUid', 'createdAt'
+          'fishName', 'weightKg', 'createdByUid', 'createdAt'
         ])
         && data.keys().hasOnly([
           'id', 'date', 'shopId', 'shopName', 'entryType',
-          'fishName', 'weightKg', 'driverName', 'createdByUid', 'createdAt'
+          'fishName', 'weightKg', 'createdByUid', 'createdAt'
         ])
         && data.id is string && isValidId(data.id) && data.id == entryId
         && isValidDateKey(data.date)
@@ -65,7 +65,6 @@ service cloud.firestore {
         && data.fishName is string && data.fishName.size() >= 1 && data.fishName.size() <= 60
         && (data.weightKg is int || data.weightKg is float)
         && data.weightKg > 0 && data.weightKg <= 50000
-        && data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 80
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdByUid == request.auth.uid
         && data.createdAt is timestamp && data.createdAt == request.time;

@@ -4,8 +4,6 @@ export type ShopId = 'shop1' | 'shop2' | 'shop3' | 'shop4' | 'shop5' | 'shop6';
 
 export type SessionStatus = 'open' | 'closed';
 
-export type DataMode = 'firebase' | 'demo';
-
 export interface ShopConfig {
   id: ShopId;
   shortLabel: string;
@@ -21,7 +19,6 @@ export interface FishEntry {
   entryType: EntryType;
   fishName: string;
   weightKg: number;
-  driverName: string;
   createdByUid: string;
   createdAtMs: number;
 }

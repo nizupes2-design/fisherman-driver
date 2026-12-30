@@ -11,7 +11,6 @@ interface AddFishSheetProps {
   open: boolean;
   shop: ShopConfig;
   entryType: EntryType;
-  driverName: string;
   submitting: boolean;
   onClose: () => void;
   onEntryTypeChange: (next: EntryType) => void;
@@ -22,7 +21,6 @@ export const AddFishSheet: React.FC<AddFishSheetProps> = ({
   open,
   shop,
   entryType,
-  driverName,
   submitting,
   onClose,
   onEntryTypeChange,
@@ -84,10 +82,6 @@ export const AddFishSheet: React.FC<AddFishSheetProps> = ({
       setError(`പരമാവധി തൂക്കം ${VALIDATION_LIMITS.MAX_WEIGHT_KG} kg ആണ്.`);
       return;
     }
-    if (!driverName.trim()) {
-      setError('ദയവായി പ്രധാന പേജിൽ ഡ്രൈവർ / ജീവനക്കാരന്റെ പേര് നൽകുക.');
-      return;
-    }
 
     setError('');
     const ok = await onSubmit({
@@ -130,7 +124,6 @@ export const AddFishSheet: React.FC<AddFishSheetProps> = ({
             </h2>
             <p className="text-xs text-slate-600 mt-0.5 truncate">
               {shop.shortLabel} · {shop.location}
-              {driverName.trim() ? ` · ${driverName.trim()}` : ''}
             </p>
           </div>
           <button

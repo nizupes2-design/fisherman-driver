@@ -3,7 +3,6 @@ import {
   Plus,
   Trash2,
   MapPin,
-  UserRound,
   ArrowDownLeft,
   ArrowUpRight,
   Lock,
@@ -17,7 +16,6 @@ import {
   formatTime,
   SHOP_MAP,
   SHOPS,
-  VALIDATION_LIMITS,
 } from '../lib/constants';
 import type { EntryType, FishEntry, FishSession, ShopId } from '../types';
 import { AddFishSheet } from './AddFishSheet';
@@ -26,15 +24,12 @@ interface DriverViewProps {
   todayKey: string;
   entries: FishEntry[];
   session: FishSession | null;
-  driverName: string;
   submitting: boolean;
-  onDriverNameChange: (name: string) => void;
   onAddEntry: (payload: {
     shopId: ShopId;
     entryType: EntryType;
     fishName: string;
     weightKg: number;
-    driverName: string;
   }) => Promise<boolean>;
   onDeleteEntry: (entry: FishEntry) => Promise<void>;
   canDeleteEntry: (entry: FishEntry) => boolean;
@@ -44,9 +39,7 @@ export const DriverView: React.FC<DriverViewProps> = ({
   todayKey,
   entries,
   session,
-  driverName,
   submitting,
-  onDriverNameChange,
   onAddEntry,
   onDeleteEntry,
   canDeleteEntry,
@@ -55,7 +48,6 @@ export const DriverView: React.FC<DriverViewProps> = ({
   const [selectedShopId, setSelectedShopId] = useState<ShopId>('shop1');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [nameWarning, setNameWarning] = useState(false);
 
   const selectedShop = SHOP_MAP[selectedShopId];
   const isClosed = session?.status === 'closed';
@@ -93,13 +85,6 @@ export const DriverView: React.FC<DriverViewProps> = ({
   const selectedSummary = shopSummaries[selectedShopId];
 
   const handleOpenAddSheet = () => {
-    if (!driverName.trim()) {
-      setNameWarning(true);
-      const input = document.getElementById('driver-name-field');
-      input?.focus();
-      return;
-    }
-    setNameWarning(false);
     setSheetOpen(true);
   };
 
@@ -113,7 +98,6 @@ export const DriverView: React.FC<DriverViewProps> = ({
       entryType: payload.entryType,
       fishName: payload.fishName,
       weightKg: payload.weightKg,
-      driverName: driverName.trim(),
     });
   };
 
@@ -149,7 +133,7 @@ export const DriverView: React.FC<DriverViewProps> = ({
           </div>
 
           {/* Entry Type Toggle Card */}
-          <div className="glass-card rounded-3xl p-5 space-y-4">
+          <div className="glass-card rounded-3xl p-5">
             <div>
               <span className="block text-xs font-semibold text-slate-600 mb-2">
                 എൻട്രി തരം തിരഞ്ഞെടുക്കുക
@@ -185,38 +169,6 @@ export const DriverView: React.FC<DriverViewProps> = ({
                   ? 'ഷോപ്പിലേക്ക് ഇറക്കുന്ന പുതിയ മീൻ സ്റ്റോക്ക് രേഖപ്പെടുത്തുക.'
                   : 'ദിവസം അവസാനിക്കുമ്പോൾ ബാക്കിയുള്ള മീനിന്റെ തൂക്കം രേഖപ്പെടുത്തുക.'}
               </p>
-            </div>
-
-            {/* Driver / Staff Name Input */}
-            <div className="pt-1 border-t border-orange-100/80">
-              <label
-                htmlFor="driver-name-field"
-                className="block text-xs font-semibold text-slate-700 mb-2 mt-3"
-              >
-                ഡ്രൈവർ / ജീവനക്കാരന്റെ പേര്
-              </label>
-              <div className="relative">
-                <UserRound className="w-4 h-4 text-orange-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="driver-name-field"
-                  type="text"
-                  maxLength={VALIDATION_LIMITS.DRIVER_NAME_MAX}
-                  value={driverName}
-                  onChange={(e) => {
-                    onDriverNameChange(e.target.value);
-                    if (nameWarning && e.target.value.trim()) setNameWarning(false);
-                  }}
-                  placeholder="നിങ്ങളുടെ പേര് ഇവിടെ ടൈപ്പ് ചെയ്യുക..."
-                  className={`w-full h-12 pl-11 pr-4 rounded-2xl bg-white/95 border text-slate-900 placeholder:text-slate-400 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-orange-400 transition ${
-                    nameWarning ? 'border-red-400 ring-2 ring-red-200' : 'border-orange-200/80'
-                  }`}
-                />
-              </div>
-              {nameWarning && (
-                <p className="text-xs font-medium text-red-600 mt-1.5">
-                  മീൻ ചേർക്കുന്നതിന് മുമ്പ് ദയവായി നിങ്ങളുടെ പേര് നൽകുക.
-                </p>
-              )}
             </div>
           </div>
 
@@ -362,7 +314,7 @@ export const DriverView: React.FC<DriverViewProps> = ({
                             </span>
                           </div>
                           <p className="text-xs text-slate-500 mt-0.5 truncate tabular-nums">
-                            {item.driverName} · {formatTime(item.createdAtMs)}
+                            {formatTime(item.createdAtMs)}
                           </p>
                         </div>
                       </div>
@@ -433,7 +385,6 @@ export const DriverView: React.FC<DriverViewProps> = ({
         open={sheetOpen}
         shop={selectedShop}
         entryType={entryType}
-        driverName={driverName}
         submitting={submitting}
         onClose={() => setSheetOpen(false)}
         onEntryTypeChange={setEntryType}

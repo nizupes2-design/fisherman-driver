@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -12,26 +13,34 @@ import {
   getFirestore,
   type Firestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 
-export const isFirebaseConfigured = Boolean(
-  firebaseConfig?.apiKey &&
-    firebaseConfig?.projectId &&
-    firebaseConfig?.firestoreDatabaseId
-);
+export const firebaseConfig = {
+  apiKey: 'AIzaSyDmuV5ruOPszhQ2oe6hADeQKdN-HKSvyxA',
+  authDomain: 'fishermanstock-58048.firebaseapp.com',
+  projectId: 'fishermanstock-58048',
+  storageBucket: 'fishermanstock-58048.firebasestorage.app',
+  messagingSenderId: '240958288150',
+  appId: '1:240958288150:web:fc4ade33fca034715c6037',
+  measurementId: 'G-FY4PJQ7XY5',
+};
 
-let appInstance = null;
-let dbInstance: Firestore | null = null;
-let authInstance: Auth | null = null;
+const app = initializeApp(firebaseConfig);
+export const db: Firestore = getFirestore(app);
+export const auth: Auth = getAuth(app);
 
-if (isFirebaseConfigured) {
-  appInstance = initializeApp(firebaseConfig);
-  dbInstance = getFirestore(appInstance, firebaseConfig.firestoreDatabaseId);
-  authInstance = getAuth(appInstance);
+let analyticsInstance: Analytics | null = null;
+if (typeof window !== 'undefined') {
+  void isSupported()
+    .then((supported) => {
+      if (supported) {
+        analyticsInstance = getAnalytics(app);
+      }
+    })
+    .catch(() => {
+      // Ignore analytics init failures in restricted browsers/iframes
+    });
 }
-
-export const db = dbInstance;
-export const auth = authInstance;
+export const getAnalyticsInstance = () => analyticsInstance;
 
 export enum OperationType {
   CREATE = 'create',
@@ -59,21 +68,21 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+export function buildFirestoreErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): never {
+): FirestoreErrorInfo {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth?.currentUser?.uid ?? null,
-      email: auth?.currentUser?.email ?? null,
-      emailVerified: auth?.currentUser?.emailVerified ?? null,
-      isAnonymous: auth?.currentUser?.isAnonymous ?? null,
-      tenantId: auth?.currentUser?.tenantId ?? null,
+      userId: auth.currentUser?.uid ?? null,
+      email: auth.currentUser?.email ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      tenantId: auth.currentUser?.tenantId ?? null,
       providerInfo:
-        auth?.currentUser?.providerData?.map((provider) => ({
+        auth.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) ?? [],
@@ -82,11 +91,19 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
+  return errInfo;
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
   throw new Error(JSON.stringify(errInfo));
 }
 
 export async function testConnection(): Promise<boolean> {
-  if (!db) return false;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
@@ -95,22 +112,17 @@ export async function testConnection(): Promise<boolean> {
       console.error('Please check your Firebase configuration.');
       return false;
     }
-    // Permission denied on the dummy doc confirms the client is online and reaching Firestore
     return true;
   }
 }
 
 export async function signInWithGoogle() {
-  if (!auth) {
-    throw new Error('Firebase Auth is not configured.');
-  }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   return signInWithPopup(auth, provider);
 }
 
 export async function signOutUser() {
-  if (!auth) return;
   return signOut(auth);
 }
 

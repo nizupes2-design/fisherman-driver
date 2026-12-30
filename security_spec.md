@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. Every document ID (`appId`, `entryId`, `userId`) matches `^[a-zA-Z0-9_\-]+$` and has length `<= 128`. Every `dateKey` matches `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`.
 2. Every `fish_entries` document must have `id == entryId`, `createdByUid == request.auth.uid`, `weightKg > 0 && weightKg <= 50000`, `entryType` in `['stock_in', 'closing']`, `shopId` in `['shop1'..'shop6']`, bounded strings matching `firebase-blueprint.json`, and `createdAt == request.time`.
-3. `fish_entries` records contain no PII (no email, phone, or address) — only operational `driverName` and `createdByUid`.
+3. `fish_entries` records contain no PII (no email, phone, address, or driver name) — only operational fields and `createdByUid`.
 4. `fish_entries` are immutable (no client `update`), and can only be deleted by the record creator (`createdByUid == request.auth.uid`) or a verified Manager (`isAdmin()`).
 5. `fish_sessions` can only be created or updated by a verified Manager (`isAdmin()`), with `updatedByUid == request.auth.uid`, `updatedAt == request.time`, and exact allowed keys.
 6. Every `allow list` rule evaluates `resource.data` or `isAdmin()` directly—no blanket `allow list: if isSignedIn()`.

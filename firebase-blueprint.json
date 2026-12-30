@@ -47,12 +47,6 @@
           "type": "number",
           "description": "Weight of the fish entry in kilograms (must be > 0 and <= 50000)."
         },
-        "driverName": {
-          "type": "string",
-          "description": "Name of the driver or staff member logging the stock.",
-          "minLength": 1,
-          "maxLength": 80
-        },
         "createdByUid": {
           "type": "string",
           "description": "Firebase Auth UID of the user who created the record.",
@@ -73,7 +67,6 @@
         "entryType",
         "fishName",
         "weightKg",
-        "driverName",
         "createdByUid",
         "createdAt"
       ]

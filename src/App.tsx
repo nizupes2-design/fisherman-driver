@@ -16,7 +16,7 @@ import {
   CheckCircle2,
   AlertCircle,
   LogIn,
-  LogOut,
+  RefreshCw,
 } from 'lucide-react';
 import {
   APP_ID,
@@ -27,23 +27,14 @@ import {
 } from './lib/constants';
 import {
   auth,
+  buildFirestoreErrorInfo,
   db,
   getEntriesCollectionPath,
   getSessionsCollectionPath,
-  handleFirestoreError,
-  isFirebaseConfigured,
   OperationType,
   signInWithGoogle,
-  signOutUser,
   testConnection,
 } from './lib/firebase';
-import {
-  loadDemoEntries,
-  loadDemoSessions,
-  loadLastDriverName,
-  saveDemoEntries,
-  saveLastDriverName,
-} from './lib/storage';
 import type {
   EntryType,
   FishEntry,
@@ -66,18 +57,16 @@ function toMs(val: unknown): number | null {
 }
 
 function FishermanDriverApp() {
-  const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
-  const [authBusy, setAuthBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   const [todayKey, setTodayKey] = useState<string>(() => getLocalDateKey());
-  const [driverName, setDriverName] = useState<string>(() => loadLastDriverName());
-
   const [entries, setEntries] = useState<FishEntry[]>([]);
   const [todaySession, setTodaySession] = useState<FishSession | null>(null);
-  const [firestoreOnline, setFirestoreOnline] = useState(isFirebaseConfigured);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -99,30 +88,17 @@ function FishermanDriverApp() {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Startup connection check & Auth state listener
+  // Track optional auth state & startup connectivity check
   useEffect(() => {
     let active = true;
     const minSplash = window.setTimeout(() => {
       if (active) setBootLoading(false);
     }, 550);
 
-    if (!isFirebaseConfigured || !auth || !db) {
-      setFirestoreOnline(false);
-      setAuthReady(true);
-      return () => {
-        active = false;
-        window.clearTimeout(minSplash);
-      };
-    }
-
-    void testConnection().then((ok) => {
-      if (active) setFirestoreOnline(ok);
-    });
+    void testConnection();
 
     const unsub = onAuthStateChanged(auth, (nextUser) => {
-      if (!active) return;
-      setUser(nextUser);
-      setAuthReady(true);
+      if (active) setUser(nextUser);
     });
 
     return () => {
@@ -132,30 +108,19 @@ function FishermanDriverApp() {
     };
   }, []);
 
-  // Active data mode: real-time Firestore when authenticated, localStorage Demo Mode otherwise
-  const isLiveMode = Boolean(authReady && user && db && firestoreOnline);
-
-  // Load demo data when not signed into Firebase
+  // Real-time Firestore listener for today's fish_entries (artifacts/default-fish-app/public/data/fish_entries)
   useEffect(() => {
-    if (!authReady || isLiveMode) return;
-    setEntries(loadDemoEntries());
-    const demoSessions = loadDemoSessions();
-    setTodaySession(demoSessions[todayKey] ?? null);
-  }, [authReady, isLiveMode, todayKey]);
-
-  // Real-time Firestore listener for driver's fish_entries
-  useEffect(() => {
-    if (!isLiveMode || !db || !user) return;
     const colPath = getEntriesCollectionPath(APP_ID);
     const liveQuery = query(
       collection(db, colPath),
-      where('createdByUid', '==', user.uid),
-      limit(200)
+      where('date', '==', todayKey),
+      limit(300)
     );
 
     const unsubscribe = onSnapshot(
       liveQuery,
       (snapshot) => {
+        setSyncError(null);
         const rows: FishEntry[] = snapshot.docs.map((d) => {
           const data = d.data();
           return {
@@ -166,7 +131,6 @@ function FishermanDriverApp() {
             entryType: data.entryType === 'closing' ? 'closing' : 'stock_in',
             fishName: String(data.fishName ?? ''),
             weightKg: Number(data.weightKg ?? 0),
-            driverName: String(data.driverName ?? ''),
             createdByUid: String(data.createdByUid ?? ''),
             createdAtMs: toMs(data.createdAt) ?? Date.now(),
           };
@@ -175,16 +139,20 @@ function FishermanDriverApp() {
         setEntries(rows);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, colPath);
+        const info = buildFirestoreErrorInfo(error, OperationType.LIST, colPath);
+        if (info.error.toLowerCase().includes('permission')) {
+          setSyncError('ഡാറ്റാബേസ് ആക്സസ് ചെയ്യാൻ അനുമതിയില്ല (Firestore Rules പരിശോധിക്കുക).');
+        } else {
+          setSyncError('Firebase ഡാറ്റാബേസുമായി ബന്ധിപ്പിക്കാൻ കഴിഞ്ഞില്ല. ഇന്റർനെറ്റ് പരിശോധിക്കുക.');
+        }
       }
     );
 
     return unsubscribe;
-  }, [isLiveMode, user, todayKey]);
+  }, [todayKey, retryKey, user?.uid]);
 
-  // Real-time read-only listener for today's fish_sessions/{todayKey} status badge
+  // Real-time read-only listener for today's session status (artifacts/default-fish-app/public/data/fish_sessions/{todayKey})
   useEffect(() => {
-    if (!isLiveMode || !db || !user) return;
     const colPath = getSessionsCollectionPath(APP_ID);
     const todayDocPath = `${colPath}/${todayKey}`;
 
@@ -206,45 +174,28 @@ function FishermanDriverApp() {
         });
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, todayDocPath);
+        buildFirestoreErrorInfo(error, OperationType.GET, todayDocPath);
       }
     );
 
     return unsubscribe;
-  }, [isLiveMode, user, todayKey]);
+  }, [todayKey, retryKey, user?.uid]);
 
   const isTodayClosed = todaySession?.status === 'closed';
 
-  const handleDriverNameChange = useCallback((name: string) => {
-    setDriverName(name);
-    saveLastDriverName(name);
-  }, []);
-
   const handleSignIn = async () => {
-    if (!isFirebaseConfigured) {
-      showToast('Firebase കോൺഫിഗറേഷൻ ലഭ്യമല്ല. ഡെമോ മോഡിൽ തുടരുക.', 'info');
-      return;
-    }
     setAuthBusy(true);
     try {
       await signInWithGoogle();
+      setSyncError(null);
+      setRetryKey((k) => k + 1);
       showToast('വിജയകരമായി ലോഗിൻ ചെയ്തു.', 'success');
     } catch (error) {
       const code = (error as { code?: string })?.code;
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return;
       }
-      showToast('ലോഗിൻ ചെയ്യുന്നതിൽ പിശക് സംഭവിച്ചു. വീണ്ടും ശ്രമിക്കുക.', 'error');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    setAuthBusy(true);
-    try {
-      await signOutUser();
-      showToast('ലോഗൗട്ട് ചെയ്തു. ഡെമോ മോഡിലേക്ക് മാറി.', 'info');
+      showToast('ലോഗിൻ ചെയ്യുന്നതിൽ പിശക് സംഭവിച്ചു.', 'error');
     } finally {
       setAuthBusy(false);
     }
@@ -256,7 +207,6 @@ function FishermanDriverApp() {
       entryType: EntryType;
       fishName: string;
       weightKg: number;
-      driverName: string;
     }): Promise<boolean> => {
       if (todaySession?.status === 'closed') {
         showToast('ഇന്നത്തെ സെഷൻ ക്ലോസ് ചെയ്തതിനാൽ എൻട്രി ചേർക്കാനാവില്ല.', 'error');
@@ -264,12 +214,10 @@ function FishermanDriverApp() {
       }
 
       const cleanedFish = payload.fishName.trim().slice(0, VALIDATION_LIMITS.FISH_NAME_MAX);
-      const cleanedDriver = payload.driverName.trim().slice(0, VALIDATION_LIMITS.DRIVER_NAME_MAX);
       const weight = Number(payload.weightKg);
 
       if (
         !cleanedFish ||
-        !cleanedDriver ||
         !Number.isFinite(weight) ||
         weight <= 0 ||
         weight > VALIDATION_LIMITS.MAX_WEIGHT_KG
@@ -280,96 +228,49 @@ function FishermanDriverApp() {
 
       const shop = SHOP_MAP[payload.shopId];
       const entryId = createEntryId(payload.shopId);
+      const colPath = getEntriesCollectionPath(APP_ID);
 
       setSubmitting(true);
       try {
-        if (isLiveMode && db && user) {
-          if (!user.emailVerified) {
-            showToast('എൻട്രി ചേർക്കാൻ ഇമെയിൽ വെരിഫൈ ചെയ്ത അക്കൗണ്ട് ആവശ്യമാണ്.', 'error');
-            return false;
-          }
-          const colPath = getEntriesCollectionPath(APP_ID);
-          const docRef = doc(db, colPath, entryId);
-          await setDoc(docRef, {
-            id: entryId,
-            date: todayKey,
-            shopId: shop.id,
-            shopName: shop.name.slice(0, VALIDATION_LIMITS.SHOP_NAME_MAX),
-            entryType: payload.entryType,
-            fishName: cleanedFish,
-            weightKg: Math.round(weight * 100) / 100,
-            driverName: cleanedDriver,
-            createdByUid: user.uid,
-            createdAt: serverTimestamp(),
-          });
-        } else {
-          const newEntry: FishEntry = {
-            id: entryId,
-            date: todayKey,
-            shopId: shop.id,
-            shopName: shop.name,
-            entryType: payload.entryType,
-            fishName: cleanedFish,
-            weightKg: Math.round(weight * 100) / 100,
-            driverName: cleanedDriver,
-            createdByUid: 'demo-user',
-            createdAtMs: Date.now(),
-          };
-          setEntries((prev) => {
-            const next = [newEntry, ...prev];
-            saveDemoEntries(next);
-            return next;
-          });
-        }
+        await setDoc(doc(db, colPath, entryId), {
+          id: entryId,
+          date: todayKey,
+          shopId: shop.id,
+          shopName: shop.name.slice(0, VALIDATION_LIMITS.SHOP_NAME_MAX),
+          entryType: payload.entryType,
+          fishName: cleanedFish,
+          weightKg: Math.round(weight * 100) / 100,
+          createdByUid: user?.uid ?? 'driver',
+          createdAt: serverTimestamp(),
+        });
 
         showToast(`${shop.shortLabel}: ${cleanedFish} (${weight} kg) ചേർത്തു.`, 'success');
         return true;
       } catch (error) {
-        if (isLiveMode) {
-          handleFirestoreError(
-            error,
-            OperationType.CREATE,
-            `${getEntriesCollectionPath(APP_ID)}/${entryId}`
-          );
-        }
-        showToast('എൻട്രി സേവ് ചെയ്യാൻ കഴിഞ്ഞില്ല.', 'error');
+        buildFirestoreErrorInfo(error, OperationType.CREATE, `${colPath}/${entryId}`);
+        showToast('Firebase-ൽ എൻട്രി സേവ് ചെയ്യാൻ കഴിഞ്ഞില്ല.', 'error');
         return false;
       } finally {
         setSubmitting(false);
       }
     },
-    [isLiveMode, user, todayKey, todaySession?.status, showToast]
+    [user?.uid, todayKey, todaySession?.status, showToast]
   );
 
-  const canDeleteEntry = useCallback(
-    (entry: FishEntry) => {
-      if (!isLiveMode) return true;
-      if (!user || !user.emailVerified) return false;
-      return entry.createdByUid === user.uid;
-    },
-    [isLiveMode, user]
-  );
+  const canDeleteEntry = useCallback(() => true, []);
 
   const handleDeleteEntry = useCallback(
     async (entry: FishEntry) => {
-      if (isLiveMode && db && user) {
-        const docPath = `${getEntriesCollectionPath(APP_ID)}/${entry.id}`;
-        try {
-          await deleteDoc(doc(db, getEntriesCollectionPath(APP_ID), entry.id));
-          showToast(`${entry.fishName} എൻട്രി മായ്ച്ചു.`, 'info');
-        } catch (error) {
-          handleFirestoreError(error, OperationType.DELETE, docPath);
-        }
-      } else {
-        setEntries((prev) => {
-          const next = prev.filter((item) => item.id !== entry.id);
-          saveDemoEntries(next);
-          return next;
-        });
+      const colPath = getEntriesCollectionPath(APP_ID);
+      try {
+        await deleteDoc(doc(db, colPath, entry.id));
         showToast(`${entry.fishName} എൻട്രി മായ്ച്ചു.`, 'info');
+      } catch (error) {
+        buildFirestoreErrorInfo(error, OperationType.DELETE, `${colPath}/${entry.id}`);
+        showToast('എൻട്രി മായ്ക്കാൻ കഴിഞ്ഞില്ല.', 'error');
       }
     },
-    [isLiveMode, user, showToast]
+    [showToast]
   );
 
   if (bootLoading) {
@@ -399,67 +300,60 @@ function FishermanDriverApp() {
             </div>
           </div>
 
-          {/* Read-only Session Status Badge & Account Zone */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Read-only Session Status Badge */}
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 ${
+              isTodayClosed
+                ? 'bg-rose-100/90 text-rose-700'
+                : 'bg-emerald-100/90 text-emerald-700'
+            }`}
+          >
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
-                isTodayClosed
-                  ? 'bg-rose-100/90 text-rose-700'
-                  : 'bg-emerald-100/90 text-emerald-700'
+              className={`w-1.5 h-1.5 rounded-full ${
+                isTodayClosed ? 'bg-rose-500' : 'bg-emerald-500'
               }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  isTodayClosed ? 'bg-rose-500' : 'bg-emerald-500'
-                }`}
-              />
-              {isTodayClosed ? 'ക്ലോസ്ഡ്' : 'ഓപ്പൺ'}
-            </span>
-
-            {user ? (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                disabled={authBusy}
-                title={user.email ?? 'ലോഗൗട്ട്'}
-                aria-label="ലോഗൗട്ട് ചെയ്യുക"
-                className="w-10 h-10 rounded-xl bg-white/85 border border-orange-100 text-slate-700 hover:text-orange-600 hover:bg-orange-50 flex items-center justify-center transition cursor-pointer shrink-0"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSignIn}
-                disabled={authBusy}
-                aria-label="ഗൂഗിൾ വഴി ലോഗിൻ ചെയ്യുക"
-                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-white text-xs font-bold shadow-sm hover:brightness-105 flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">ലോഗിൻ</span>
-              </button>
-            )}
-          </div>
+            />
+            {isTodayClosed ? 'ക്ലോസ്ഡ്' : 'ഓപ്പൺ'}
+          </span>
         </div>
       </header>
 
       {/* Main Content Container */}
       <main className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7">
-        {/* Subtle Demo Mode notice strip (only when not connected to live Firebase auth) */}
-        {!isLiveMode && (
-          <div className="glass-soft rounded-2xl px-4 py-2.5 mb-5 flex items-center justify-between gap-3 text-xs text-slate-700 border-orange-200/70">
-            <p className="leading-snug">
-              <span className="font-bold text-orange-700">ഡെമോ മോഡ്</span>
-              <span className="text-slate-500"> · വിവരങ്ങൾ ഈ ഉപകരണത്തിൽ സൂക്ഷിക്കുന്നു. ലൈവ് സിങ്കിനായി ഗൂഗിൾ അക്കൗണ്ടിൽ ലോഗിൻ ചെയ്യുക.</span>
-            </p>
-            <button
-              type="button"
-              onClick={handleSignIn}
-              disabled={authBusy}
-              className="text-xs font-bold text-orange-600 hover:text-orange-700 underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              ലോഗിൻ
-            </button>
+        {/* Live Firestore connection/permission error notice */}
+        {syncError && (
+          <div
+            role="alert"
+            className="glass-card rounded-2xl px-4 py-3.5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-rose-200 bg-rose-50/90 text-xs text-rose-800"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <p className="leading-relaxed font-medium">{syncError}</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncError(null);
+                  setRetryKey((k) => k + 1);
+                }}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-700 font-semibold flex items-center gap-1.5 hover:bg-rose-100/60 transition cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>വീണ്ടും</span>
+              </button>
+              {!user && syncError.includes('അനുമതിയില്ല') && (
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={authBusy}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-white font-semibold flex items-center gap-1.5 hover:brightness-105 transition cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>ലോഗിൻ</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -467,9 +361,7 @@ function FishermanDriverApp() {
           todayKey={todayKey}
           entries={entries}
           session={todaySession}
-          driverName={driverName}
           submitting={submitting}
-          onDriverNameChange={handleDriverNameChange}
           onAddEntry={handleAddEntry}
           onDeleteEntry={handleDeleteEntry}
           canDeleteEntry={canDeleteEntry}
